@@ -98,10 +98,10 @@ export async function activeCampaignApiRequestAllItems(
 		responseData = await activeCampaignApiRequest.call(this, method, endpoint, body, query);
 
 		if (dataKey === undefined) {
-			returnData.push.apply(returnData, responseData as IDataObject[]);
-			if (returnData !== undefined) {
-				itemsReceived += returnData.length;
-			}
+			// Without a data key the response is one result of its own. Pushing it into an
+			// array argument adds nothing, so count it as one item and let the offset move on.
+			returnData.push(responseData as IDataObject);
+			itemsReceived += 1;
 		} else {
 			returnData.push.apply(returnData, responseData[dataKey] as IDataObject[]);
 			if (responseData[dataKey] !== undefined) {
