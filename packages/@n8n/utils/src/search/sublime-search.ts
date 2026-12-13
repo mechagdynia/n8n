@@ -3,6 +3,8 @@
  * based on https://github.com/forrestthewoods/lib_fts/blob/master/code/fts_fuzzy_match.js
  */
 
+import { normalizeSearchText } from './normalize-search-text';
+
 const SEQUENTIAL_BONUS = 60; // bonus for adjacent matches
 const SEPARATOR_BONUS = 38; // bonus if match occurs after a separator
 const CAMEL_BONUS = 30; // bonus if match is uppercase and prev is lower
@@ -235,6 +237,9 @@ export function sublimeSearch<T extends object>(
 	limit?: number,
 ): Array<{ score: number; item: T }> {
 	const results: Array<{ score: number; item: T }> = [];
+	// Fuzzy search compares characters one by one, so a query and its target only match when
+	// both carry the same case and diacritics. Normalize both sides to make search accent blind.
+	const pattern = normalizeSearchText(filter);
 
 	for (const item of data) {
 		let itemMatchScore: number | undefined;
@@ -245,13 +250,13 @@ export function sublimeSearch<T extends object>(
 				for (const entry of value) {
 					if (typeof entry !== 'string') continue;
 
-					const score = scoreSearchValue(filter, entry, weight);
+					const score = scoreSearchValue(pattern, normalizeSearchText(entry), weight);
 					if (score !== undefined && (itemMatchScore === undefined || score > itemMatchScore)) {
 						itemMatchScore = score;
 					}
 				}
 			} else if (typeof value === 'string') {
-				const score = scoreSearchValue(filter, value, weight);
+				const score = scoreSearchValue(pattern, normalizeSearchText(value), weight);
 				if (score !== undefined && (itemMatchScore === undefined || score > itemMatchScore)) {
 					itemMatchScore = score;
 				}

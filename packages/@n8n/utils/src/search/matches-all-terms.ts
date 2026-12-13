@@ -1,23 +1,4 @@
-// Letters that NFD does not split into a base letter and a diacritic.
-const FOLDED_LETTERS: Record<string, string> = {
-	æ: 'ae',
-	đ: 'd',
-	ð: 'd',
-	ħ: 'h',
-	ı: 'i',
-	ł: 'l',
-	ø: 'o',
-	œ: 'oe',
-	ß: 'ss',
-	þ: 'th',
-};
-
-const normalize = (value: string) =>
-	value
-		.toLowerCase()
-		.normalize('NFD')
-		.replace(/\p{Diacritic}/gu, '')
-		.replace(/[æđðħıłøœßþ]/g, (letter) => FOLDED_LETTERS[letter] ?? letter);
+import { normalizeSearchText } from './normalize-search-text';
 
 /** Splits a search query into terms on whitespace. */
 export function splitSearchTerms(query: string): string[] {
@@ -29,9 +10,9 @@ export function splitSearchTerms(query: string): string[] {
  * Case and diacritics are ignored, so "jose doe" matches "José" + "Doe".
  */
 export function matchesAllTerms(query: string, fields: Array<string | null | undefined>): boolean {
-	const terms = splitSearchTerms(normalize(query));
+	const terms = splitSearchTerms(normalizeSearchText(query));
 	if (terms.length === 0) return true;
 
-	const haystacks = fields.filter((field): field is string => !!field).map(normalize);
+	const haystacks = fields.filter((field): field is string => !!field).map(normalizeSearchText);
 	return terms.every((term) => haystacks.some((haystack) => haystack.includes(term)));
 }

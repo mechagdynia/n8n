@@ -77,4 +77,27 @@ describe('sublimeSearch', () => {
 		expect(results).toHaveLength(1);
 		expect(results[0].item).toBe(items[0]);
 	});
+
+	describe('accent insensitive search', () => {
+		const items = [
+			{ key: 'poke', name: 'PokéAPI' },
+			{ key: 'plain', name: 'Plain Node' },
+		];
+		const keys = [{ key: 'name', weight: 1 }];
+
+		it.each([['poke'], ['POKE'], ['Poké'], ['pôké']])(
+			'should find an accented name by the query "%s"',
+			(filter) => {
+				const results = sublimeSearch(filter, items, keys);
+
+				expect(results.map((result) => result.item.key)).toContain('poke');
+			},
+		);
+
+		it('should not match a different item', () => {
+			const results = sublimeSearch('poke', items, keys);
+
+			expect(results.map((result) => result.item.key)).not.toContain('plain');
+		});
+	});
 });
