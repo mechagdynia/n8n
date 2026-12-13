@@ -321,6 +321,64 @@ describe('N8nBinaryLoader', () => {
 		});
 	});
 
+	describe('processItem with an explicit mode', () => {
+		// The Summarization Chain has no binaryMode parameter. When the fallback allInputData
+		// mode ran there, each item summarized a copy of every input item's file, and items
+		// with other binary key names failed. An explicit singleFile mode must fix both cases.
+		// The node parameter read returns its fallback 'allInputData', as on the real node.
+		const textBinary = (content: string): IBinaryData => ({
+			mimeType: 'text/plain',
+			data: Buffer.from(content).toString(BINARY_ENCODING),
+		});
+
+		const mockSummarizationContext = () => {
+			mockContext.getNodeParameter.mockImplementation(((
+				param: string,
+				_itemIndex: number,
+				fallback?: unknown,
+			) => {
+				if (param === 'binaryMode') return fallback;
+				if (param === 'loader') return 'textLoader';
+				return undefined;
+			}) as typeof mockContext.getNodeParameter);
+			mockContext.helpers.assertBinaryData.mockReturnValue(textBinary('AAA'));
+		};
+
+		it('should load only the configured key of the current item when the mode is singleFile', async () => {
+			mockSummarizationContext();
+			mockContext.getInputData.mockReturnValue([
+				{ json: {}, binary: { data: textBinary('AAA') } },
+				{ json: {}, binary: { data: textBinary('BBB') } },
+			]);
+
+			const loader = new N8nBinaryLoader(mockContext, 'options.', 'data', undefined, 'singleFile');
+			const result = await loader.processItem({ json: {}, binary: { data: textBinary('AAA') } }, 0);
+
+			expect(result).toBeInstanceOf(Array);
+			// The all-input loop would read all input items and process each binary key of the
+			// current item, which duplicates documents and ignores the configured key.
+			expect(mockContext.getInputData).not.toHaveBeenCalled();
+			expect(mockContext.helpers.assertBinaryData).toHaveBeenCalledTimes(1);
+			expect(mockContext.helpers.assertBinaryData).toHaveBeenCalledWith(0, 'data');
+		});
+
+		it('should ignore other binary keys on the item in singleFile mode', async () => {
+			mockSummarizationContext();
+
+			const item: INodeExecutionData = {
+				json: {},
+				binary: { data: textBinary('AAA'), extra: textBinary('XXX') },
+			};
+
+			const loader = new N8nBinaryLoader(mockContext, 'options.', 'data', undefined, 'singleFile');
+			await loader.processItem(item, 0);
+
+			// In allInputData mode both keys would load, so two calls are made.
+			expect(mockContext.helpers.assertBinaryData).toHaveBeenCalledTimes(1);
+			expect(mockContext.helpers.assertBinaryData).toHaveBeenCalledWith(0, 'data');
+		});
+	});
+
 	describe('validateMimeType', () => {
 		it('should throw error when loader does not match mime type', async () => {
 			mockContext.getNodeParameter.mockImplementation((param: string) => {

@@ -35,6 +35,7 @@ export class N8nBinaryLoader {
 		private optionsPrefix = '',
 		private binaryDataKey = '',
 		private textSplitter?: TextSplitter,
+		private mode?: 'singleFile' | 'allInputData',
 	) {}
 
 	async processAll(items?: INodeExecutionData[]): Promise<Document[]> {
@@ -173,7 +174,10 @@ export class N8nBinaryLoader {
 
 	async processItem(item: INodeExecutionData, itemIndex: number): Promise<Document[]> {
 		const docs: Document[] = [];
-		const binaryMode = this.context.getNodeParameter('binaryMode', itemIndex, 'allInputData');
+		// An explicit mode wins, so a caller that processes a single item can keep it that way.
+		// Without it, read the node parameter, as the Default Data Loader defines one.
+		const binaryMode =
+			this.mode ?? this.context.getNodeParameter('binaryMode', itemIndex, 'allInputData');
 		if (binaryMode === 'allInputData') {
 			const binaryData = this.context.getInputData();
 

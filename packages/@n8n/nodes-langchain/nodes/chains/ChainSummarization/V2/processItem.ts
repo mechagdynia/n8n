@@ -89,7 +89,9 @@ export async function processItem(
 				itemIndex,
 				'data',
 			) as string;
-			processor = new N8nBinaryLoader(ctx, 'options.', binaryDataKey, textSplitter);
+			// This node has no binaryMode parameter. Without an explicit mode, the loader
+			// falls back to allInputData, which summarizes a copy of every input item's file.
+			processor = new N8nBinaryLoader(ctx, 'options.', binaryDataKey, textSplitter, 'singleFile');
 		} else {
 			processor = new N8nJsonLoader(ctx, 'options.', textSplitter);
 		}
