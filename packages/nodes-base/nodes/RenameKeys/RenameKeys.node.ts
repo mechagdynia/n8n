@@ -1,3 +1,4 @@
+import has from 'lodash/has';
 import set from 'lodash/set';
 import unset from 'lodash/unset';
 import { NodeConnectionTypes, deepCopy, safeRegex } from 'n8n-workflow';
@@ -165,24 +166,25 @@ export class RenameKeys implements INodeType {
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const items = this.getInputData();
 		const returnData: INodeExecutionData[] = [];
+		// Sources read from the input item, written to the output after all old keys are gone
+		const pendingRenames: Array<{ newKey: string; value: unknown }> = [];
 
 		let item: INodeExecutionData;
 		let newItem: INodeExecutionData;
 		let renameKeys: IRenameKey[];
-		let value: any;
 
 		const renameKey = (key: IRenameKey) => {
 			if (key.currentKey === '' || key.newKey === '' || key.currentKey === key.newKey) {
 				// Ignore all which do not have all the values set or if the new key is equal to the current key
 				return;
 			}
-			value = getOwnValue(item.json, key.currentKey);
+			// Read every source from the input item, so a rename that targets a key another
+			// rename writes still sees the value it started from.
+			const value = getOwnValue(item.json, key.currentKey);
 			if (value === undefined) {
 				return;
 			}
-			set(newItem.json, key.newKey, value);
-
-			unset(newItem.json, key.currentKey);
+			pendingRenames.push({ newKey: key.newKey, value });
 		};
 
 		const regexReplaceKey = (replacement: IDataObject) => {
@@ -222,6 +224,7 @@ export class RenameKeys implements INodeType {
 		};
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
+				pendingRenames.length = 0;
 				renameKeys = this.getNodeParameter('keys.key', itemIndex, []) as IRenameKey[];
 				const regexReplacements = this.getNodeParameter(
 					'additionalOptions.regexReplacement.replacements',
@@ -246,6 +249,23 @@ export class RenameKeys implements INodeType {
 				}
 
 				renameKeys.forEach(renameKey);
+
+				// Drop all old keys before writing any new one. Unsetting one by one would
+				// delete a value that an earlier rename in the same node had just written.
+				for (const key of renameKeys) {
+					if (
+						key.currentKey !== '' &&
+						key.newKey !== '' &&
+						key.currentKey !== key.newKey &&
+						has(newItem.json, key.currentKey)
+					) {
+						unset(newItem.json, key.currentKey);
+					}
+				}
+
+				for (const { newKey, value } of pendingRenames) {
+					set(newItem.json, newKey, value);
+				}
 
 				regexReplacements.forEach(regexReplaceKey);
 
