@@ -79,23 +79,29 @@ export function usageMetadataTokensUsageParser(result: LLMResult): TokenUsageRes
 
 /** Anthropic Messages usage. Cached input tokens count as prompt tokens. */
 export function anthropicTokensUsageParser(result: LLMResult): TokenUsageResult {
-	const usage = (result?.llmOutput?.usage as
+	const rawUsage = result?.llmOutput?.usage as
 		| {
 				input_tokens: number;
 				output_tokens: number;
 				cache_creation_input_tokens?: number;
 				cache_read_input_tokens?: number;
 		  }
-		| undefined) ?? { input_tokens: 0, output_tokens: 0 };
-	const promptTokens =
-		usage.input_tokens +
-		(usage.cache_creation_input_tokens ?? 0) +
-		(usage.cache_read_input_tokens ?? 0);
-	return {
-		completionTokens: usage.output_tokens,
-		promptTokens,
-		totalTokens: promptTokens + usage.output_tokens,
-	};
+		| undefined;
+	if (rawUsage !== undefined) {
+		const promptTokens =
+			rawUsage.input_tokens +
+			(rawUsage.cache_creation_input_tokens ?? 0) +
+			(rawUsage.cache_read_input_tokens ?? 0);
+		return {
+			completionTokens: rawUsage.output_tokens,
+			promptTokens,
+			totalTokens: promptTokens + rawUsage.output_tokens,
+		};
+	}
+
+	// A stream reports the counts on the message, not in llmOutput. The LangChain
+	// input count already includes cache reads and writes, so count them once.
+	return usageMetadataTokensUsageParser(result);
 }
 
 /** The reported OpenAI `tokenUsage` shape; a partial payload falls through to the message. */

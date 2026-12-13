@@ -1406,6 +1406,47 @@ describe('anthropicTokensUsageParser', () => {
 			totalTokens: 0,
 		});
 	});
+
+	// A stream carries the counts on the message, not in llmOutput. Without a
+	// fallback the tracer records an estimate instead of the real counts.
+	it('should use the message usage metadata when llmOutput usage is missing', () => {
+		const message = new AIMessage({
+			content: 'hello',
+			usage_metadata: {
+				input_tokens: 34,
+				output_tokens: 5,
+				total_tokens: 39,
+				input_token_details: { cache_read: 20, cache_creation: 4 },
+			},
+		});
+		const streamed: LLMResult = {
+			generations: [[{ text: 'hello', message } as unknown as ChatGeneration]],
+			llmOutput: {},
+		};
+
+		expect(anthropicTokensUsageParser(streamed)).toEqual({
+			promptTokens: 34,
+			completionTokens: 5,
+			totalTokens: 39,
+		});
+	});
+
+	it('should keep the raw usage when both sources are present', () => {
+		const message = new AIMessage({
+			content: 'hello',
+			usage_metadata: { input_tokens: 999, output_tokens: 999, total_tokens: 1998 },
+		});
+		const streamed: LLMResult = {
+			generations: [[{ text: 'hello', message } as unknown as ChatGeneration]],
+			llmOutput: { usage: { input_tokens: 10, output_tokens: 5 } },
+		};
+
+		expect(anthropicTokensUsageParser(streamed)).toEqual({
+			promptTokens: 10,
+			completionTokens: 5,
+			totalTokens: 15,
+		});
+	});
 });
 
 describe('usageMetadataTokensUsageParser', () => {
