@@ -271,6 +271,9 @@ export class McpClient implements INodeType {
 						undefined,
 						{
 							timeout: options.timeout ? Number(options.timeout) : undefined,
+							// Without the signal the SDK cannot notify the server which
+							// request to stop, so the tool runs to completion.
+							signal: this.getExecutionCancelSignal(),
 						},
 					)) as CallToolResult;
 

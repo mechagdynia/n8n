@@ -112,6 +112,9 @@ describe('McpClient', () => {
 				signal: abort.signal,
 			}),
 		);
+		// The SDK sends notifications/cancelled only when the pending call carries
+		// the signal. Without it, the server never learns which request to stop.
+		expect(client.callTool.mock.calls[0][2]?.signal).toBeDefined();
 	});
 
 	it('should map and throw cancelled connection results', async () => {
