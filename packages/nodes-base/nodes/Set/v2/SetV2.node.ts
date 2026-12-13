@@ -8,6 +8,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes, READ_ONLY_ANNOTATIONS } from 'n8n-workflow';
 
+import { createEventLoopYielder } from '@n8n/utils/promise/create-event-loop-yielder';
 import type { IncludeMods, SetField, SetNodeOptions } from './helpers/interfaces';
 import { INCLUDE } from './helpers/interfaces';
 import * as manual from './manual.mode';
@@ -338,7 +339,11 @@ export class SetV2 implements INodeType {
 			}
 		}
 
+		// A large batch can hold the event loop for a long time, which delays timers
+		// until the node returns. Yield between items so timers and I/O can run.
+		const yieldToEventLoop = createEventLoopYielder(0);
 		for (let i = 0; i < items.length; i++) {
+			await yieldToEventLoop();
 			const includeOtherFields = this.getNodeParameter('includeOtherFields', i, false) as boolean;
 			const include = this.getNodeParameter('include', i, 'all') as IncludeMods;
 			const options = this.getNodeParameter('options', i, {});
