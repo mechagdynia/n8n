@@ -75,6 +75,11 @@ export const NODE_TERMINATION_REASON = {
 	workflowCancelled: 'workflow_cancelled',
 	workflowCrashed: 'workflow_crashed',
 	replacedByConcurrentRun: 'replaced_by_concurrent_run',
+	/**
+	 * The node span was closed without an end event and the workflow itself was
+	 * not canceled — the node's real outcome is unknown, so it stays unset.
+	 */
+	nodeTerminationUnknown: 'node_termination_unknown',
 } as const;
 
 export type NodeTerminationReason =

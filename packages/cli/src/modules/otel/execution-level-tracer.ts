@@ -156,8 +156,14 @@ export class ExecutionLevelTracer {
 				}
 			}
 
-			//	We don't expect any to be open but we should close any children still running
-			this.endDanglingNodeSpans(params.executionId);
+			//	We don't expect any to be open but we should close any children still running.
+			//	Only a canceled workflow may report cancellation on them — for any other
+			//	status a missing node end event must not invent a cancelled node.
+			const reason =
+				params.status === 'canceled'
+					? NODE_TERMINATION_REASON.workflowCancelled
+					: NODE_TERMINATION_REASON.nodeTerminationUnknown;
+			this.endDanglingNodeSpans(params.executionId, reason);
 			span.end();
 		} catch (error) {
 			this.logger.warn('Failed to end workflow span', {
@@ -402,10 +408,7 @@ export class ExecutionLevelTracer {
 		);
 	}
 
-	private endDanglingNodeSpans(
-		executionId: string,
-		reason: NodeTerminationReason = NODE_TERMINATION_REASON.workflowCancelled,
-	): void {
+	private endDanglingNodeSpans(executionId: string, reason: NodeTerminationReason): void {
 		const executionNodes = this.activeNodeSpansByExecutionId.get(executionId);
 		if (!executionNodes) return;
 
@@ -516,8 +519,10 @@ function getStartTime(span: Span | undefined): TimeInput {
 }
 
 function terminateSpan(span: Span, reason: NodeTerminationReason): void {
-	span.setAttribute(ATTR.NODE_TERMINATION_REASON, reason);
-	span.setStatus({ code: SpanStatusCode.ERROR });
+	if (reason !== NODE_TERMINATION_REASON.nodeTerminationUnknown) {
+		span.setAttribute(ATTR.NODE_TERMINATION_REASON, reason);
+		span.setStatus({ code: SpanStatusCode.ERROR });
+	}
 	span.end();
 }
 

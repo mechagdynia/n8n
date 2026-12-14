@@ -910,7 +910,7 @@ describe('ExecutionLevelTracer', () => {
 			// Don't call endNode — simulate a dangling span
 			tracer.endWorkflow({
 				executionId: 'exec-9',
-				status: 'crashed',
+				status: 'canceled',
 				mode: 'manual',
 				isRetry: false,
 			});
@@ -920,6 +920,66 @@ describe('ExecutionLevelTracer', () => {
 			expect(nodeSpan.status.code).toBe(SpanStatusCode.ERROR);
 			expect(nodeSpan.attributes['n8n.node.termination_reason']).toBe('workflow_cancelled');
 		});
+
+		it('leaves an unfinished node span unset when the workflow succeeds', () => {
+			const executionId = 'exec-success';
+			const node = testNode('Trigger');
+			tracer.startWorkflow({ executionId, workflow: defaultWorkflow });
+			tracer.startNode({ executionId, node });
+			tracer.endWorkflow({ executionId, status: 'success', mode: 'integrated', isRetry: false });
+
+			const spans = otel.getFinishedSpans();
+			const workflow = spans.find((span) => span.name === 'workflow.execute')!;
+			const child = spans.find((span) => span.name === 'node.execute')!;
+			expect(workflow.status.code).toBe(SpanStatusCode.OK);
+			expect(child.status.code).toBe(SpanStatusCode.UNSET);
+			expect(child.attributes['n8n.node.termination_reason']).toBeUndefined();
+		});
+
+		it('still reports cancellation for a node left open when the workflow was canceled', () => {
+			tracer.startWorkflow({ executionId: 'exec-canceled', workflow: defaultWorkflow });
+			tracer.startNode({ executionId: 'exec-canceled', node: testNode('Trigger') });
+			tracer.endWorkflow({
+				executionId: 'exec-canceled',
+				status: 'canceled',
+				mode: 'integrated',
+				isRetry: false,
+			});
+
+			const child = otel.getFinishedSpans().find((span) => span.name === 'node.execute')!;
+			expect(child.status.code).toBe(SpanStatusCode.ERROR);
+			expect(child.attributes['n8n.node.termination_reason']).toBe('workflow_cancelled');
+		});
+
+		it('does not report cancellation for a node left open by a failing workflow', () => {
+			tracer.startWorkflow({ executionId: 'exec-error', workflow: defaultWorkflow });
+			tracer.startNode({ executionId: 'exec-error', node: testNode('Trigger') });
+			tracer.endWorkflow({
+				executionId: 'exec-error',
+				status: 'error',
+				mode: 'integrated',
+				error: new Error('workflow failed'),
+				isRetry: false,
+			});
+
+			const child = otel.getFinishedSpans().find((span) => span.name === 'node.execute')!;
+			expect(child.status.code).toBe(SpanStatusCode.UNSET);
+			expect(child.attributes['n8n.node.termination_reason']).toBeUndefined();
+		});
+
+		it.each(['waiting', 'crashed'] as const)(
+			'leaves an unfinished node span unset when the workflow ends %s',
+			(status) => {
+				const executionId = `exec-${status}`;
+				tracer.startWorkflow({ executionId, workflow: defaultWorkflow });
+				tracer.startNode({ executionId, node: testNode('Trigger') });
+				tracer.endWorkflow({ executionId, status, mode: 'integrated', isRetry: false });
+
+				const child = otel.getFinishedSpans().find((span) => span.name === 'node.execute')!;
+				expect(child.status.code).toBe(SpanStatusCode.UNSET);
+				expect(child.attributes['n8n.node.termination_reason']).toBeUndefined();
+			},
+		);
 	});
 
 	describe('injectTraceHeaders', () => {
