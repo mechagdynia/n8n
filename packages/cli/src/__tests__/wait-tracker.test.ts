@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/unbound-method */
 import type { Logger } from '@n8n/backend-common';
 import { mockLogger, mockInstance } from '@n8n/backend-test-utils';
 import type { Project, IExecutionResponse, ExecutionRepository } from '@n8n/db';
@@ -224,6 +223,20 @@ describe('WaitTracker', () => {
 				false,
 				{ executionId: execution.id, expectedStatus: 'waiting', storedAt: 'fs' },
 			);
+		});
+
+		it('should carry the saved workflow version id into the run data', async () => {
+			execution.workflowVersionId = 'saved-version-id';
+			// A deep mock answers every property with a truthy function, so the
+			// snapshot's own version id has to be pinned to a real value.
+			execution.workflowData.versionId = undefined;
+
+			await waitTracker.startExecution(execution.id);
+
+			// The stored snapshot never carries a version id, so the version that
+			// started the execution has to be restored — a span must not report a
+			// version the execution never ran.
+			expect(workflowRunner.run.mock.calls[0][0].workflowData.versionId).toBe('saved-version-id');
 		});
 
 		it('claims a resume attempt before reading the execution', async () => {

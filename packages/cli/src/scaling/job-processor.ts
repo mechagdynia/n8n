@@ -240,6 +240,12 @@ export class JobProcessor {
 
 		const { pushRef } = job.data;
 
+		// The stored snapshot never carries a version id, so the version that
+		// started the execution has to be restored — a span must not report a
+		// version the execution never ran.
+		execution.workflowData.versionId =
+			execution.workflowData.versionId ?? execution.workflowVersionId ?? undefined;
+
 		const hooksData: IWorkflowExecutionDataProcess = {
 			executionMode: execution.mode,
 			workflowData: execution.workflowData,

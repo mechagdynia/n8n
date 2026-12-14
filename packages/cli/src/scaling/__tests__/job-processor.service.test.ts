@@ -39,7 +39,7 @@ import {
 	WorkflowExpression,
 } from 'n8n-workflow';
 import type PCancelable from 'p-cancelable';
-import type { Mock, MockedClass, MockInstance } from 'vitest';
+import { type Mock, type MockedClass, type MockInstance, vi } from 'vitest';
 import { mock, type MockProxy } from 'vitest-mock-extended';
 import { z } from 'zod';
 
@@ -908,6 +908,52 @@ describe('JobProcessor', () => {
 			's3',
 			'stored-token',
 		);
+	});
+
+	it('should carry the saved workflow version id into the run data', async () => {
+		const executionRepository = mock<ExecutionRepository>();
+		const executionPersistence = mock<ExecutionPersistence>();
+		const execution = mock<IExecutionResponse>({
+			mode: 'trigger',
+			workflowVersionId: 'saved-version-id',
+			// The stored snapshot never carries a version id, and a deep mock
+			// answers every property with a truthy function, so it has to be
+			// pinned to a real value for the fallback to apply.
+			workflowData: { id: 'workflow-id', nodes: [], staticData: {}, versionId: undefined },
+			data: mock<IRunExecutionData>({
+				resultData: { runData: {} },
+				// A run without live execution state goes through the manual
+				// path, whose run data carries the workflow definition.
+				executionData: undefined,
+			}),
+		});
+		executionPersistence.findSingleExecution.mockResolvedValue(execution);
+
+		const manualExecutionService = createManualExecutionServiceMock();
+		const jobProcessor = new JobProcessor(
+			logger,
+			executionRepository,
+			executionPersistence,
+			mock(),
+			mock(),
+			mock(),
+			manualExecutionService,
+			executionsConfig,
+			mock(),
+			mock(),
+			mock(),
+		);
+
+		await jobProcessor.processJob(
+			mock<Job>({ data: { executionId: 'execution-id', loadStaticData: false } }),
+		);
+
+		// The workflow snapshot a queued run reports carries no version id, so the
+		// version that started the execution has to come back with the run data —
+		// a span must not report a version the execution never ran.
+		expect(
+			vi.mocked(manualExecutionService.runManually).mock.calls[0][0].workflowData.versionId,
+		).toBe('saved-version-id');
 	});
 
 	it('should restore persisted binary grants for a reconstructed manual execution', async () => {

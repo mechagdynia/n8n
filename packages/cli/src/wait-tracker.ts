@@ -211,6 +211,12 @@ export class WaitTracker {
 		const workflowId = fullExecutionData.workflowData.id;
 		const project = await this.ownershipService.getWorkflowProjectCached(workflowId);
 
+		// The stored snapshot never carries a version id, so the version that
+		// started the execution has to be restored — a span must not report a
+		// version the execution never ran.
+		fullExecutionData.workflowData.versionId =
+			fullExecutionData.workflowData.versionId ?? fullExecutionData.workflowVersionId ?? undefined;
+
 		const data: IWorkflowExecutionDataProcess = {
 			executionMode: fullExecutionData.mode,
 			executionData: fullExecutionData.data,
