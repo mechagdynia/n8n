@@ -433,9 +433,11 @@ export class RespondToWebhook implements INodeType {
 				}
 
 				if (shouldStream) {
-					this.sendChunk('begin', 0);
-					this.sendChunk('item', 0, responseBody as IDataObject);
-					this.sendChunk('end', 0);
+					// sendChunk returns a promise; awaiting each one keeps the chunks in
+					// order and stops the node from finishing while a hook still runs.
+					await this.sendChunk('begin', 0);
+					await this.sendChunk('item', 0, responseBody as IDataObject);
+					await this.sendChunk('end', 0);
 				}
 			} else if (respondWith === 'jwt') {
 				try {
@@ -458,9 +460,9 @@ export class RespondToWebhook implements INodeType {
 					responseBody = { token };
 
 					if (shouldStream) {
-						this.sendChunk('begin', 0);
-						this.sendChunk('item', 0, responseBody as IDataObject);
-						this.sendChunk('end', 0);
+						await this.sendChunk('begin', 0);
+						await this.sendChunk('item', 0, responseBody as IDataObject);
+						await this.sendChunk('end', 0);
 					}
 				} catch (error) {
 					throw new NodeOperationError(this.getNode(), error as Error, {
@@ -468,12 +470,13 @@ export class RespondToWebhook implements INodeType {
 					});
 				}
 			} else if (respondWith === 'allIncomingItems') {
-				const respondItems = items.map((item, index) => {
-					this.sendChunk('begin', index);
-					this.sendChunk('item', index, item.json);
-					this.sendChunk('end', index);
-					return item.json;
-				});
+				const respondItems: unknown[] = [];
+				for (const [index, item] of items.entries()) {
+					await this.sendChunk('begin', index);
+					await this.sendChunk('item', index, item.json);
+					await this.sendChunk('end', index);
+					respondItems.push(item.json);
+				}
 				responseBody = options.responseKey
 					? set({}, options.responseKey as string, respondItems)
 					: respondItems;
@@ -482,9 +485,9 @@ export class RespondToWebhook implements INodeType {
 					? set({}, options.responseKey as string, items[0].json)
 					: items[0].json;
 				if (shouldStream) {
-					this.sendChunk('begin', 0);
-					this.sendChunk('item', 0, items[0].json);
-					this.sendChunk('end', 0);
+					await this.sendChunk('begin', 0);
+					await this.sendChunk('item', 0, items[0].json);
+					await this.sendChunk('end', 0);
 				}
 			} else if (respondWith === 'text') {
 				const rawBody = this.getNodeParameter('responseBody', 0) as string;
@@ -492,9 +495,9 @@ export class RespondToWebhook implements INodeType {
 
 				// Send the raw body to the stream
 				if (shouldStream) {
-					this.sendChunk('begin', 0);
-					this.sendChunk('item', 0, rawBody);
-					this.sendChunk('end', 0);
+					await this.sendChunk('begin', 0);
+					await this.sendChunk('item', 0, rawBody);
+					await this.sendChunk('end', 0);
 				}
 			} else if (respondWith === 'binary') {
 				const item = items[0];

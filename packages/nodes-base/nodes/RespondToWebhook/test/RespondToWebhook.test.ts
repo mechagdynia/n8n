@@ -1,6 +1,6 @@
 import type { DeepMockProxy } from 'vitest-mock-extended';
 import { mock, mockDeep } from 'vitest-mock-extended';
-import { constructExecutionMetaData } from 'n8n-core';
+import { constructExecutionMetaData, ExecuteContext, ExecutionLifecycleHooks } from 'n8n-core';
 import {
 	BINARY_ENCODING,
 	WAIT_NODE_TYPE,
@@ -430,7 +430,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'json';
 				if (paramName === 'options') return { enableStreaming: true };
@@ -452,7 +452,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'text';
 				if (paramName === 'options') return { enableStreaming: true };
@@ -482,7 +482,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'jwt';
 				if (paramName === 'options') return { enableStreaming: true };
@@ -507,7 +507,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'firstIncomingItem';
 				if (paramName === 'options') return { enableStreaming: true };
@@ -529,7 +529,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'allIncomingItems';
 				if (paramName === 'options') return { enableStreaming: true };
@@ -551,7 +551,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.sendResponse.mockResolvedValue(undefined);
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'json';
@@ -576,7 +576,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(false);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.sendResponse.mockResolvedValue(undefined);
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'json';
@@ -604,7 +604,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.sendResponse.mockResolvedValue(undefined);
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'binary';
@@ -631,7 +631,7 @@ describe('RespondToWebhook Node', () => {
 				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
 			]);
 			mockExecuteFunctions.isStreaming.mockReturnValue(true);
-			mockExecuteFunctions.sendChunk.mockImplementation(() => {});
+			mockExecuteFunctions.sendChunk.mockImplementation(async () => {});
 			mockExecuteFunctions.sendResponse.mockResolvedValue(undefined);
 			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
 				if (paramName === 'respondWith') return 'json';
@@ -647,6 +647,45 @@ describe('RespondToWebhook Node', () => {
 				headers: {},
 				statusCode: 200,
 			});
+		});
+
+		it('waits for async response hooks before completing the node', async () => {
+			mockExecuteFunctions.getInputData.mockReturnValue([{ json: { input: true } }]);
+			mockExecuteFunctions.getNode.mockReturnValue(mock<INode>({ typeVersion: 1.5 }));
+			mockExecuteFunctions.getParentNodes.mockReturnValue([
+				mock<NodeTypeAndVersion>({ type: WAIT_NODE_TYPE }),
+			]);
+			mockExecuteFunctions.isStreaming.mockReturnValue(true);
+			mockExecuteFunctions.getNodeParameter.mockImplementation((paramName) => {
+				if (paramName === 'respondWith') return 'json';
+				if (paramName === 'options') return { enableStreaming: true };
+				if (paramName === 'responseBody') return { response: true };
+			});
+			const hooks = new ExecutionLifecycleHooks('webhook', 'test', mock());
+			const delivered: string[] = [];
+			let releaseGate!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				releaseGate = resolve;
+			});
+			hooks.addHandler('sendChunk', async ({ type }) => {
+				if (type === 'begin') await gate;
+				delivered.push(type);
+			});
+			const context = {
+				node: { id: 'one', name: 'Respond' },
+				runIndex: 0,
+				additionalData: { hooks },
+			};
+			mockExecuteFunctions.sendChunk.mockImplementation(
+				ExecuteContext.prototype.sendChunk.bind(context as unknown as ExecuteContext),
+			);
+			const execution = respondToWebhook.execute.call(mockExecuteFunctions);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			const before = [...delivered];
+			releaseGate();
+			await execution;
+			expect(before).toEqual([]);
+			expect(delivered).toEqual(['begin', 'item', 'end']);
 		});
 	});
 });
