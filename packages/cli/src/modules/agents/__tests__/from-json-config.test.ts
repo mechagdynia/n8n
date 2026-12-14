@@ -714,6 +714,59 @@ describe('buildFromJson()', () => {
 		expect(agent.snapshot.tools.some((t) => t.name === 'Deleted Workflow')).toBe(false);
 	});
 
+	it('keeps workflow tools visible to the model without provider tool search', async () => {
+		const config = makeConfig({
+			tools: [
+				{ type: 'workflow', workflow: 'My Workflow', name: 'run_workflow' },
+				{
+					type: 'node',
+					name: 'my_node_tool',
+					node: { nodeType: 'n', nodeTypeVersion: 1, nodeParameters: {} },
+				},
+				{ type: 'custom', id: 'custom_tool' },
+			],
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{ custom_tool: makeToolDescriptor({ name: 'custom_tool' }) },
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider: makeMockCredentialProvider(),
+				memoryFactory: makeMockMemoryFactory(),
+				resolveTool: vi.fn().mockResolvedValue(undefined),
+			},
+		);
+
+		// The native tool search hides the schema of a deferred tool, so models call
+		// workflow tools with guessed arguments. The config refs stay eager.
+		expect(agent.snapshot.nativeToolDeferral).toEqual({
+			eagerToolNames: ['run_workflow', 'my_node_tool', 'custom_tool'],
+		});
+	});
+
+	it('lists disabled tools as deferred, so their names do not stay eager', async () => {
+		const config = makeConfig({
+			tools: [
+				{ type: 'workflow', workflow: 'My Workflow', name: 'run_workflow', enabled: false },
+				{ type: 'workflow', workflow: 'Other Workflow', name: 'other_workflow' },
+			],
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{},
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider: makeMockCredentialProvider(),
+				memoryFactory: makeMockMemoryFactory(),
+				resolveTool: vi.fn().mockResolvedValue(undefined),
+			},
+		);
+
+		expect(agent.snapshot.nativeToolDeferral).toEqual({ eagerToolNames: ['other_workflow'] });
+	});
+
 	it('falls back to marker tool when resolveTool is not provided for workflow tools', async () => {
 		const config = makeConfig({ tools: [{ type: 'workflow', workflow: 'Test Workflow' }] });
 

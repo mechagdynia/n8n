@@ -27,6 +27,7 @@ import {
 } from '@n8n/ai-utilities/agent-config';
 import {
 	AI_GATEWAY_MANAGED_TAG,
+	sanitizeAgentToolName,
 	type AgentModelCredentialConfig,
 	type AgentSkill,
 	type AgentJsonConfig,
@@ -220,6 +221,21 @@ export async function buildFromJson(
 	const resolvedModelConfig =
 		options.model ?? (await resolveModelConfig(config, options.credentialProvider));
 	agent.model(resolvedModelConfig);
+
+	// Workflow and node tools carry the argument schema the model must follow:
+	// the native tool search hides it until a search, and models then guess the
+	// arguments and drop nested fields. Keep every configured tool eager so its
+	// schema reaches the model without a tool search round-trip.
+	const eagerToolNames = (config.tools ?? [])
+		.filter((ref) => ref.enabled !== false)
+		.map((ref) =>
+			ref.type === 'workflow'
+				? sanitizeAgentToolName(ref.name ?? ref.workflow)
+				: ref.type === 'node'
+					? sanitizeAgentToolName(ref.name)
+					: ref.id,
+		);
+	if (eagerToolNames.length > 0) agent.nativeToolDeferral({ eagerToolNames });
 	if (options.modelFetch) {
 		agent.modelFetch(options.modelFetch);
 	}
