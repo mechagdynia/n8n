@@ -1117,6 +1117,67 @@ describe('toolsAgentExecute', () => {
 			expect(mockContext.sendChunk).not.toHaveBeenCalledWith('item', 0, 'partial ');
 		});
 
+		it('keeps an empty observation when the next call uses the same tool', async () => {
+			vi.spyOn(helpers, 'getConnectedTools').mockResolvedValue([mock<Tool>()]);
+			vi.spyOn(outputParserModule, 'getOptionalOutputParser').mockResolvedValue(undefined);
+			mockContext.isStreaming.mockReturnValue(true);
+
+			mockContext.getNodeParameter.mockImplementation((param, _i, defaultValue) => {
+				if (param === 'enableStreaming') return true;
+				if (param === 'text') return 'test input';
+				if (param === 'options')
+					return {
+						systemMessage: 'You are a helpful assistant',
+						maxIterations: 10,
+						returnIntermediateSteps: true,
+						passthroughBinaryImages: true,
+					};
+				return defaultValue;
+			});
+
+			// One turn calls the same tool twice; the first call legitimately
+			// returns an empty string.
+			const mockStreamEvents = async function* () {
+				yield {
+					event: 'on_chat_model_end',
+					data: {
+						output: new AIMessage({
+							content: '',
+							tool_calls: [
+								{ id: 'first', name: 'lookup', args: { key: 'first' }, type: 'tool_call' },
+								{ id: 'second', name: 'lookup', args: { key: 'second' }, type: 'tool_call' },
+							],
+						}),
+					},
+				};
+				yield {
+					event: 'on_tool_end',
+					name: 'lookup',
+					data: { output: '' },
+				};
+				yield {
+					event: 'on_tool_end',
+					name: 'lookup',
+					data: { output: 'found' },
+				};
+			};
+
+			vi.spyOn(AgentExecutor, 'fromAgentAndTools').mockReturnValue(
+				ensureWithConfig({
+					streamEvents: vi.fn().mockReturnValue(mockStreamEvents()),
+				}) as any,
+			);
+
+			const result = await toolsAgentExecute.call(mockContext);
+
+			const steps = result[0][0].json.intermediateSteps as any[];
+			expect(steps).toHaveLength(2);
+			expect(steps[0].action.toolCallId).toBe('first');
+			expect(steps[0].observation).toBe('');
+			expect(steps[1].action.toolCallId).toBe('second');
+			expect(steps[1].observation).toBe('found');
+		});
+
 		it('should use regular execution on version 2.2 when enableStreaming is false', async () => {
 			vi.spyOn(helpers, 'getConnectedTools').mockResolvedValue([mock<Tool>()]);
 			vi.spyOn(outputParserModule, 'getOptionalOutputParser').mockResolvedValue(undefined);

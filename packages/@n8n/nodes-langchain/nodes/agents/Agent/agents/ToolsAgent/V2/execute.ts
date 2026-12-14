@@ -168,6 +168,11 @@ async function processEventStream(
 	// and dropped when a run never ends — LangChain reports no error event for chat models,
 	// so a missing end event is the only sign a run produced nothing usable.
 	const pendingChunksByRun = new Map<string, string[]>();
+	// Intermediate steps whose observation has not arrived yet, keyed by the run that
+	// requested them. A step leaves this map when its `on_tool_end` event lands, so a
+	// result of "" still counts as matched and the next call of the same tool cannot
+	// claim it.
+	const pendingStepsByRun = new Map<string, typeof agentResult.intermediateSteps>();
 
 	ctx.sendChunk('begin', itemIndex);
 	for await (const event of eventStream) {
@@ -200,8 +205,9 @@ async function processEventStream(
 
 				// Capture full LLM response with tool calls for intermediate steps
 				if (returnIntermediateSteps) {
+					const pendingSteps = pendingStepsByRun.get(event.run_id) ?? [];
 					for (const toolCall of toolCalls) {
-						agentResult.intermediateSteps!.push({
+						pendingSteps.push({
 							action: {
 								tool: toolCall.name,
 								toolInput: toolCall.args,
@@ -212,8 +218,11 @@ async function processEventStream(
 								toolCallId: toolCall.id,
 								type: toolCall.type,
 							},
+							observation: undefined,
 						});
+						agentResult.intermediateSteps!.push(pendingSteps[pendingSteps.length - 1]);
 					}
+					pendingStepsByRun.set(event.run_id, pendingSteps);
 				}
 				break;
 			}
@@ -221,12 +230,22 @@ async function processEventStream(
 				// Capture tool execution results and match with action
 				if (returnIntermediateSteps && event.data && agentResult.intermediateSteps!.length > 0) {
 					const toolData = event.data as any;
-					// Find the matching intermediate step for this tool call
-					const matchingStep = agentResult.intermediateSteps!.find(
-						(step) => !step.observation && step.action.tool === event.name,
+					// Find the earliest pending step for this tool. Removal from the pending
+					// list (not an `observation` check) decides what is still unmatched, so
+					// an empty-string result still matches its own call.
+					const pendingSteps = event.run_id
+						? (pendingStepsByRun.get(event.run_id) ?? [])
+						: agentResult.intermediateSteps!;
+					const matchingStep = pendingSteps.find(
+						(step) => step.observation === undefined && step.action.tool === event.name,
 					);
 					if (matchingStep) {
 						matchingStep.observation = toolData.output;
+						const runSteps = pendingStepsByRun.get(event.run_id);
+						if (runSteps) {
+							const index = runSteps.indexOf(matchingStep);
+							if (index !== -1) runSteps.splice(index, 1);
+						}
 					}
 				}
 				break;
