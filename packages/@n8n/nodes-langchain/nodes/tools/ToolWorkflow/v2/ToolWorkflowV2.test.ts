@@ -150,6 +150,78 @@ describe('WorkflowTool::WorkflowToolService', () => {
 			});
 		});
 
+		it('links each parallel invocation to its own sub-execution, whatever order they finish in', async () => {
+			vi.spyOn(context, 'getNodeParameter').mockImplementation((key, _index, fallback) => {
+				if (key === 'source') return 'database';
+				if (key === 'workflowId') return { value: 'child-workflow' };
+				return fallback;
+			});
+			vi.spyOn(context, 'getWorkflowDataProxy').mockReturnValue({
+				$execution: { id: 'exec-id' },
+				$workflow: { id: 'workflow-id' },
+			} as unknown as IWorkflowDataProxyData);
+
+			// Two invocations whose children finish out of order: run 0's child waits
+			// until run 1's child has already reported, so the last writer of the
+			// service state is the wrong invocation unless links are tracked per run.
+			let secondChildReported: () => void;
+			const secondChildDone = new Promise<void>((resolve) => {
+				secondChildReported = resolve;
+			});
+			let firstChildMayFinish: () => void;
+			const firstChildGate = new Promise<void>((resolve) => {
+				firstChildMayFinish = resolve;
+			});
+			const childResults: Record<string, ExecuteWorkflowData> = {
+				child0: { data: [[{ json: { index: 0 } }]], executionId: 'child0' },
+				child1: { data: [[{ json: { index: 1 } }]], executionId: 'child1' },
+			};
+			const clonedAddOutputData = vi.fn();
+			vi.spyOn(context, 'cloneWith').mockImplementation(
+				((params: any) => ({
+					...createMockClonedContext(context),
+					addOutputData: clonedAddOutputData,
+					executeWorkflow: vi.fn().mockImplementation(async () => {
+						const runIndex = params?.runIndex ?? 0;
+						if (runIndex === 0) {
+							// run 0's child finishes only after run 1's child reported back
+							await secondChildDone;
+							firstChildMayFinish();
+							await firstChildGate;
+						} else {
+							secondChildReported();
+							await firstChildGate;
+						}
+						return childResults[`child${runIndex}`];
+					}),
+				})) as unknown as NonNullable<typeof context.cloneWith>,
+			);
+
+			const tool = await service.createTool({
+				ctx: context,
+				name: 'TestTool',
+				description: 'Test Description',
+				itemIndex: 0,
+			});
+
+			const [first, second] = await Promise.all([tool.func('first'), tool.func('second')]);
+			expect(first).toContain('"index": 0');
+			expect(second).toContain('"index": 1');
+
+			// Records land in completion order, so check that every run's output is
+			// linked to the child execution that actually produced it
+			const links = vi
+				.mocked(clonedAddOutputData)
+				.mock.calls.map(([, , output, metadata]: any[]) => ({
+					index: output[0][0].json.index,
+					executionId: metadata?.subExecution?.executionId,
+				}));
+			expect(links).toHaveLength(2);
+			for (const { index, executionId } of links) {
+				expect(executionId).toBe(`child${index}`);
+			}
+		});
+
 		it('should sanitize credential-shaped values in the tool-called event', async () => {
 			const TEST_RESPONSE = { api_key: 'sk-live-abcdef123456' };
 
