@@ -169,7 +169,9 @@ async function processEventStream(
 	// so a missing end event is the only sign a run produced nothing usable.
 	const pendingChunksByRun = new Map<string, string[]>();
 
-	ctx.sendChunk('begin', itemIndex);
+	// sendChunk returns a promise; awaiting each one keeps chunks in order and
+	// surfaces delivery failures to the caller instead of leaving unhandled rejections.
+	await ctx.sendChunk('begin', itemIndex);
 	for await (const event of eventStream) {
 		// Stream chat model tokens as they come in
 		switch (event.event) {
@@ -192,7 +194,7 @@ async function processEventStream(
 				// Only a turn that produced no tool calls is the actual answer
 				if (toolCalls.length === 0) {
 					for (const chunkText of pending) {
-						ctx.sendChunk('item', itemIndex, chunkText);
+						await ctx.sendChunk('item', itemIndex, chunkText);
 
 						agentResult.output += chunkText;
 					}
@@ -234,7 +236,7 @@ async function processEventStream(
 				break;
 		}
 	}
-	ctx.sendChunk('end', itemIndex);
+	await ctx.sendChunk('end', itemIndex);
 
 	return agentResult;
 }

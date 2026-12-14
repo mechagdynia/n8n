@@ -186,3 +186,29 @@ describe('processEventStream - finalizeOutput', () => {
 		expect(ctx.sendChunk).not.toHaveBeenCalledWith('item', 0, expect.anything());
 	});
 });
+
+describe('processEventStream - chunk delivery', () => {
+	it('finishes sending chunks before returning', async () => {
+		const ctx = mock<IExecuteFunctions>();
+		const delivered: string[] = [];
+		ctx.sendChunk = vi.fn(async (type: Parameters<IExecuteFunctions['sendChunk']>[0]) => {
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			if (type !== 'begin') delivered.push(type);
+		}) as unknown as typeof ctx.sendChunk;
+
+		await processEventStream(ctx, toStream([streamChunk('hello')]), 0);
+
+		expect(delivered).toEqual(['item', 'end']);
+	});
+
+	it('surfaces a delivery failure to the caller', async () => {
+		const ctx = mock<IExecuteFunctions>();
+		ctx.sendChunk = vi.fn(async () => {
+			throw new Error('push transport closed');
+		}) as unknown as typeof ctx.sendChunk;
+
+		await expect(processEventStream(ctx, toStream([streamChunk('hello')]), 0)).rejects.toThrow(
+			'push transport closed',
+		);
+	});
+});

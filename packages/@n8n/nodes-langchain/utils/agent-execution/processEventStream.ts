@@ -31,7 +31,9 @@ export async function processEventStream(
 
 	const toolCalls: ToolCallRequest[] = [];
 
-	ctx.sendChunk('begin', itemIndex);
+	// sendChunk returns a promise; awaiting each one keeps chunks in order and
+	// surfaces delivery failures to the caller instead of leaving unhandled rejections.
+	await ctx.sendChunk('begin', itemIndex);
 	for await (const event of eventStream) {
 		// Stream chat model tokens as they come in
 		switch (event.event) {
@@ -39,7 +41,7 @@ export async function processEventStream(
 				const chunk = event.data?.chunk as AIMessageChunk;
 				if (chunk?.content) {
 					const chunkText = chunk.text;
-					ctx.sendChunk('item', itemIndex, chunkText);
+					await ctx.sendChunk('item', itemIndex, chunkText);
 
 					agentResult.output += chunkText;
 				}
@@ -78,11 +80,11 @@ export async function processEventStream(
 	if (toolCalls.length === 0 && finalizeOutput) {
 		const finalOutput = finalizeOutput(agentResult.output);
 		if (finalOutput.startsWith(agentResult.output) && finalOutput !== agentResult.output) {
-			ctx.sendChunk('item', itemIndex, finalOutput.slice(agentResult.output.length));
+			await ctx.sendChunk('item', itemIndex, finalOutput.slice(agentResult.output.length));
 		}
 		agentResult.output = finalOutput;
 	}
-	ctx.sendChunk('end', itemIndex);
+	await ctx.sendChunk('end', itemIndex);
 
 	// Include collected tool calls in the result
 	if (toolCalls.length > 0) {
