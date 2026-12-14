@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method -- mock-based tests intentionally reference unbound methods */
+import { lookup as dnsLookup } from 'dns/promises';
 import type { Mock, Mocked, MockedFunction } from 'vitest';
 import type { Logger } from '@n8n/backend-common';
 import type { HttpRequestClient, OutboundHttp } from '@n8n/backend-network';
@@ -20,6 +21,14 @@ import { TelegramIntegration } from '../../telegram/telegram-integration';
 vi.mock('../../../esm-loader', () => ({
 	loadTelegramAdapter: vi.fn(),
 }));
+
+// The mode decision probes DNS; default to a resolvable host so the existing
+// webhook-mode tests keep their meaning, and let individual tests override.
+vi.mock('dns/promises', () => ({
+	lookup: vi.fn(async () => ({ address: '93.184.216.34', family: 4 })),
+}));
+
+const mockedDnsLookup = dnsLookup as Mock;
 
 const mockedLoadTelegramAdapter = loadTelegramAdapter as MockedFunction<typeof loadTelegramAdapter>;
 
@@ -469,6 +478,23 @@ describe('TelegramIntegration secret token', () => {
 		);
 	});
 
+	it('createAdapter polls when the webhook URL is not publicly resolvable, even over HTTPS', async () => {
+		// A homelab or corporate instance: valid TLS, but the hostname only
+		// resolves inside the private network, so Telegram can never POST to it.
+		mockedDnsLookup.mockRejectedValueOnce(
+			Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }),
+		);
+		const urlService = mock<UrlService>();
+		urlService.getWebhookBaseUrl.mockReturnValue('https://n8n.internal.example.com/');
+		const { integration } = makeIntegration({ urlService });
+
+		await integration.createAdapter(makeContext());
+
+		expect(createTelegramAdapter).toHaveBeenCalledWith(
+			expect.objectContaining({ mode: 'polling' }),
+		);
+	});
+
 	it('two service instances configured with the same encryption key produce identical secrets — the multi-main invariant', async () => {
 		const a = makeIntegration({ encryptionKey: 'shared-cluster-key' });
 		const b = makeIntegration({ encryptionKey: 'shared-cluster-key' });
@@ -538,6 +564,22 @@ describe('TelegramIntegration secret token', () => {
 		await expect(integration.onAfterConnect(makeContext())).rejects.toThrow(
 			'Failed to register Telegram webhook: bad request',
 		);
+	});
+
+	it('onAfterConnect polls when the webhook URL is not publicly resolvable, even over HTTPS', async () => {
+		mockedDnsLookup.mockRejectedValueOnce(
+			Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }),
+		);
+		const urlService = mock<UrlService>();
+		urlService.getWebhookBaseUrl.mockReturnValue('https://n8n.internal.example.com/');
+		const { integration, requestMock } = makeIntegration({ urlService });
+		requestMock.mockResolvedValue({ statusCode: 200, body: {} });
+
+		await integration.onAfterConnect(makeContext());
+
+		// No setWebhook call: Telegram could not reach the URL, so the adapter
+		// must long-poll instead of leaving the channel without an ingress.
+		expect(requestMock).not.toHaveBeenCalled();
 	});
 
 	it('onAfterConnect honors a custom baseUrl from the credential (self-hosted Bot API)', async () => {

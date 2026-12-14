@@ -5,6 +5,7 @@ import { Logger } from '@n8n/backend-common';
 import { OutboundHttp } from '@n8n/backend-network';
 import { Service } from '@n8n/di';
 import { isRecord } from '@n8n/utils/is-record';
+import { lookup } from 'dns/promises';
 import type { Thread, Author } from 'chat';
 import { createHmac } from 'crypto';
 import { InstanceSettings } from 'n8n-core';
@@ -59,8 +60,9 @@ const ALLOWED_UPDATES = [
  *   The bridge buffers agent output and posts it as a single message per flush,
  *   guaranteeing well-formed Markdown on every post.
  *
- * The adapter runs in webhook mode when a public `WEBHOOK_URL` is configured,
- * otherwise it falls back to polling for local dev.
+ * The adapter runs in webhook mode when a public `WEBHOOK_URL` is configured
+ * and its hostname resolves from this machine, otherwise it falls back to
+ * polling (local dev, private-network instances).
  */
 @Service()
 export class TelegramIntegration extends AgentChatIntegration {
@@ -215,7 +217,7 @@ export class TelegramIntegration extends AgentChatIntegration {
 
 	async createAdapter(ctx: AgentChatIntegrationContext): Promise<unknown> {
 		const botToken = this.extractBotToken(ctx.credential);
-		const mode = ctx.ingressEnabled ? this.getMode() : 'webhook';
+		const mode = ctx.ingressEnabled ? await this.getMode() : 'webhook';
 		const secretToken = this.deriveSecretToken(ctx.agentId, ctx.credentialId);
 		const { createTelegramAdapter } = await loadTelegramAdapter();
 		return createTelegramAdapter({
@@ -241,7 +243,10 @@ export class TelegramIntegration extends AgentChatIntegration {
 	 * outbound connection opens no poll loop, so it is not leader-bound.
 	 */
 	override requiresLeader({ ingressEnabled } = { ingressEnabled: true }): boolean {
-		return ingressEnabled && this.getMode() === 'polling';
+		// The URL check is synchronous and covers the localhost case; the DNS
+		// probe only ever downgrades webhook to polling, and a leader-bound
+		// instance polling is safe, so the conservative answer here is fine.
+		return ingressEnabled && this.getModeSync() === 'polling';
 	}
 
 	/**
@@ -260,7 +265,7 @@ export class TelegramIntegration extends AgentChatIntegration {
 	}
 
 	async onAfterConnect(ctx: AgentChatIntegrationContext): Promise<void> {
-		if (this.getMode() !== 'webhook') return;
+		if ((await this.getMode()) !== 'webhook') return;
 		const webhookUrl = ctx.webhookUrlFor('telegram');
 		const secretToken = this.deriveSecretToken(ctx.agentId, ctx.credentialId);
 		const response = await this.botApiRequest(ctx.credential, 'setWebhook', {
@@ -280,7 +285,7 @@ export class TelegramIntegration extends AgentChatIntegration {
 	 * connections never registered a webhook with Telegram, so skip.
 	 */
 	async onBeforeDisconnect(ctx: AgentChatIntegrationContext): Promise<void> {
-		if (this.getMode() !== 'webhook') return;
+		if ((await this.getMode()) !== 'webhook') return;
 		const response = await this.botApiRequest(ctx.credential, 'deleteWebhook');
 		if (!this.isOkStatus(response.statusCode)) {
 			throw new Error(
@@ -377,10 +382,37 @@ export class TelegramIntegration extends AgentChatIntegration {
 	}
 
 	/** Webhook when we have a public URL, polling otherwise (local dev). */
-	private getMode(): 'webhook' | 'polling' {
+	private getModeSync(): 'webhook' | 'polling' {
 		const baseUrl = this.urlService.getWebhookBaseUrl();
 		const isPublic = baseUrl.startsWith('https://') && !baseUrl.includes('localhost');
 		return isPublic ? 'webhook' : 'polling';
+	}
+
+	/**
+	 * Like {@link getModeSync}, but also verifies that the webhook hostname is
+	 * resolvable from this machine. A homelab or corporate instance behind
+	 * private DNS has a valid `https://` URL that Telegram still cannot reach;
+	 * for those, polling is the only working ingress. A failed lookup is
+	 * treated as unreachable rather than public, because registering a webhook
+	 * Telegram cannot POST to would silently drop every message.
+	 */
+	private async getMode(): Promise<'webhook' | 'polling'> {
+		if (this.getModeSync() !== 'webhook') return 'polling';
+		let hostname: string;
+		try {
+			hostname = new URL(this.urlService.getWebhookBaseUrl()).hostname;
+		} catch {
+			return 'polling';
+		}
+		try {
+			await lookup(hostname);
+			return 'webhook';
+		} catch {
+			this.logger.warn(
+				`[TelegramIntegration] Webhook hostname "${hostname}" is not resolvable; using polling instead`,
+			);
+			return 'polling';
+		}
 	}
 
 	/**
